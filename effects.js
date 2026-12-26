@@ -27,6 +27,8 @@ const SOUNDS = {
   garbage: { wave: 'sawtooth', notes: [90, 120],                   step: 0.08 },
   ready:   { wave: 'sine',     notes: [880, 1175, 1760],           step: 0.08 },
   ability: { wave: 'triangle', notes: [392, 587, 988],             step: 0.08 },
+  hold:    { wave: 'sine',     notes: [587, 784],                  step: 0.05 },
+  reject:  { wave: 'square',   notes: [150, 120],                  step: 0.07 },
 };
 
 let fxAudio = null;

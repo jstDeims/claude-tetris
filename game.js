@@ -129,6 +129,10 @@ const objectiveProgressEl = document.getElementById('objective-progress');
 const objectiveEl = document.getElementById('objective');
 const energyBarEl = document.getElementById('energy-bar');
 const energyInfoEl = document.getElementById('energy-info');
+const holdSlotEl = document.getElementById('hold-slot');
+const holdCanvas = document.getElementById('hold-canvas');
+const holdCtx = holdCanvas.getContext('2d');
+const holdInfoEl = document.getElementById('hold-info');
 const visionSection = document.getElementById('vision-section');
 const visionTitleEl = document.getElementById('vision-title');
 const visionCanvas = document.getElementById('vision-canvas');
@@ -144,6 +148,7 @@ let pendingPowers, freezeLeft;
 let combo, b2b, lastActionRotate;
 let levelLines, challenge;
 let energy, visionLeft, slowLeft, history, menu;
+let hold, holdLocked;
 let blockedRepeat = null; // tecla que cerró el menú: se ignora mientras siga pulsada
 
 function createBoard() {
@@ -562,6 +567,7 @@ function takeSnapshot() {
     queue: queue.map(clonePiece),
     score, lines, levelLines, combo, b2b, pendingPowers, freezeLeft, visionLeft,
     done: challenge?.done,
+    hold: hold && clonePiece(hold), holdLocked,
   };
 }
 
@@ -575,7 +581,7 @@ function freshPiece(type, power) {
 function undo() {
   const saved = history;
   history = null;
-  ({ board, queue, score, lines, levelLines, combo, b2b, pendingPowers, freezeLeft, visionLeft } = saved);
+  ({ board, queue, score, lines, levelLines, combo, b2b, pendingPowers, freezeLeft, visionLeft, hold, holdLocked } = saved);
   if (challenge) challenge.done = saved.done;
   current = freshPiece(saved.piece.type, saved.piece.power);
   lastActionRotate = false;
@@ -744,6 +750,7 @@ function lockPiece() {
   const tspin = isTSpin();
   const atLevel = level;
   history = takeSnapshot();
+  holdLocked = false; // cada pieza asentada vuelve a permitir el hold
   // Con basura, una pieza puede asentarse asomando por arriba del tablero.
   const overflow = current.shape.some((row, r) => current.y + r < 0 && row.some(v => v));
   merge();
@@ -759,20 +766,68 @@ function lockPiece() {
   updateHUD();
 }
 
-function spawn() {
-  current = queue.shift();
-  lastActionRotate = false;
+// Saca la siguiente pieza y repone la cola, asignando el power-up pendiente.
+function takeFromQueue() {
+  const piece = queue.shift();
   queue.push(randomPiece());
   if (pendingPowers > 0 && !queue[0].power) {
     queue[0].power = randomPower();
     pendingPowers--;
   }
+  return piece;
+}
+
+function announcePiece() {
+  if (current.type === HOLLOW) showBanner('🧩', 'RETO', 'Pieza 3×3 hueca', COLORS[HOLLOW]);
+}
+
+function spawn() {
+  current = takeFromQueue();
+  lastActionRotate = false;
   if (collide(current.shape, current.x, current.y)) {
     endGame();
-  } else if (current.type === HOLLOW) {
-    showBanner('🧩', 'RETO', 'Pieza 3×3 hueca', COLORS[HOLLOW]);
+  } else {
+    announcePiece();
   }
   drawNext();
+}
+
+// ---- Hold ----
+function rejectHold() {
+  holdSlotEl.classList.remove('reject');
+  void holdSlotEl.offsetWidth; // reinicia la animación si ya estaba puesta
+  holdSlotEl.classList.add('reject');
+  playSound('reject');
+}
+
+// Guarda la pieza actual (o la intercambia con la guardada). Una vez por pieza.
+function holdPiece() {
+  const incoming = hold ? freshPiece(hold.type, hold.power) : queue[0];
+  if (holdLocked || collide(incoming.shape, incoming.x, incoming.y)) {
+    rejectHold();
+    return;
+  }
+  const stored = freshPiece(current.type, current.power);
+  if (hold) {
+    current = incoming;
+  } else {
+    current = takeFromQueue();
+    announcePiece();
+  }
+  hold = stored;
+  holdLocked = true;
+  lastActionRotate = false;
+  dropAccum = 0;
+  playSound('hold');
+  drawNext();
+}
+
+function drawHold() {
+  if (!holdLocked) holdSlotEl.classList.remove('reject');
+  holdCtx.clearRect(0, 0, holdCanvas.width, holdCanvas.height);
+  if (hold) drawPreview(holdCtx, hold, 0, 0, 30);
+  holdSlotEl.classList.toggle('locked', holdLocked);
+  setText(holdInfoEl, holdLocked ? 'Bloqueado hasta asentar' : '');
 }
 
 function updateHUD() {
@@ -842,6 +897,7 @@ function draw() {
   drawEffects(ctx);
 
   if (queue[0].power) drawNext(); // el brillo del power-up está animado
+  drawHold();
   updateEffectPanel();
   updateObjective();
 }
@@ -1006,6 +1062,8 @@ function init() {
   visionLeft = 0;
   slowLeft = 0;
   history = null;
+  hold = null;
+  holdLocked = false;
   menu = null;
   abilityMenuEl.classList.add('hidden');
   clearEffects();
@@ -1042,6 +1100,11 @@ document.addEventListener('keydown', e => {
         lastActionRotate = false;
       }
       break;
+    case 'KeyC':
+    case 'ShiftLeft':
+    case 'ShiftRight':
+      if (!e.repeat) holdPiece();
+      break;
     case 'ArrowDown':
       softDrop();
       break;
@@ -1059,6 +1122,7 @@ document.addEventListener('keydown', e => {
 
 restartBtn.addEventListener('click', init);
 abilityCloseBtn.addEventListener('click', backMenu);
+holdSlotEl.addEventListener('animationend', () => holdSlotEl.classList.remove('reject'));
 
 // ---- Tema claro/oscuro ----
 const themeBtn = document.getElementById('theme-toggle');

@@ -43,6 +43,7 @@ Es una versión jugable del Tetris clásico con todas las mecánicas que esperar
 - **Sistema de puntuación** clásico de Tetris (100 / 300 / 500 / 800 multiplicado por nivel).
 - **Niveles** que aceleran la caída: los normales se superan con 10 líneas.
 - **Pausa** y **Game Over** con opción de reinicio.
+- **Hold** para reservar una pieza (ver [Hold](#hold)).
 - **Habilidades cargables** con menú propio (ver [Habilidades](#habilidades)).
 - **Desafíos con objetivos** en los niveles pares (ver [Desafíos](#desafíos)).
 - **Combos y multiplicadores** con efectos y sonido (ver [Combos](#combos-y-multiplicadores)).
@@ -89,6 +90,7 @@ Después abre `http://localhost:8000` en el navegador.
 | `↑` o `X` | Rotar la pieza en sentido horario |
 | `↓`       | Soft drop (bajar más rápido)      |
 | `Espacio` | Hard drop (caída instantánea)     |
+| `C` / `Shift` | Reservar o recuperar pieza (hold) |
 | `E`       | Abrir habilidades (energía llena) |
 | `P`       | Pausar / reanudar                 |
 | `M`       | Activar / silenciar el sonido     |
@@ -160,6 +162,12 @@ Cada línea eliminada da un 10 % de energía (un Tetris, 10 % extra). Con la bar
 | 🔄 Intercambio | Cambia la pieza actual por cualquier tetrominó |
 | 🐢 Ralentizar  | Caída y tiempo de desafío al 40 % durante 10 s |
 | ↩️ Deshacer    | Revierte la última colocación (no cruza niveles ni subidas de basura) |
+
+---
+
+## Hold
+
+`C` o `Shift` guarda la pieza actual en el panel `HOLD`. Si ya había una guardada, se intercambian. La pieza guardada vuelve a su orientación inicial y conserva su power-up. Solo se puede usar una vez por pieza: el panel se atenúa hasta que la pieza se asienta.
 
 ---
 

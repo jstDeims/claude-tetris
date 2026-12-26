@@ -235,6 +235,35 @@ kbd {
   display: none;
 }
 
+/* ---- Hold ---- */
+.panel-left {
+  gap: 14px;
+}
+
+.hold .preview {
+  width: 100px;
+  align-self: flex-end;
+  transition: opacity 0.15s;
+}
+
+.hold.locked .preview {
+  opacity: 0.35;
+}
+
+.hold.reject .preview {
+  border-color: #e57373;
+  animation: hold-reject 0.3s;
+}
+
+@keyframes hold-reject {
+  25% { transform: translateX(-6px); }
+  75% { transform: translateX(6px); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hold.reject .preview { animation: none; }
+}
+
 /* ---- Energía ---- */
 .energy {
   height: 12px;

@@ -16,6 +16,12 @@
   <div class="wrapper">
     <div class="game-container">
       <aside class="panel panel-left">
+        <div class="panel-section hold" id="hold-slot">
+          <span class="label">HOLD</span>
+          <canvas id="hold-canvas" class="preview" width="120" height="120"></canvas>
+          <span class="effect-info" id="hold-info"></span>
+        </div>
+
         <div class="panel-section">
           <span class="label">COMBO</span>
           <span class="value" id="combo-value">—</span>
@@ -41,6 +47,7 @@
             <li><kbd>↑</kbd> rotar</li>
             <li><kbd>↓</kbd> bajar</li>
             <li><kbd>Space</kbd> caída</li>
+            <li><kbd>C</kbd><kbd>Shift</kbd> hold</li>
             <li><kbd>E</kbd> habilidad</li>
             <li><kbd>P</kbd> pausa</li>
             <li><kbd>M</kbd> <span id="sound-state">sonido: sí</span></li>
