@@ -14,6 +14,11 @@ const COLORS = [
   '#7986cb', // J - indigo
   '#ffb74d', // L - orange
   '#ffffff', // 8: comodín (se dibuja arcoíris)
+  '#f06292', // 9: + - rosa
+  '#a1887f', // 10: U - marrón
+  '#aed581', // 11: Y - lima
+  '#00e676', // 12: 1×1 - verde intenso
+  '#ff5252', // 13: 3×3 hueca - rojo intenso
 ];
 
 const WILD = 8;
@@ -40,7 +45,20 @@ const PIECES = [
   [[5,5,0],[0,5,5],[0,0,0]],                  // Z
   [[6,0,0],[6,6,6],[0,0,0]],                  // J
   [[0,0,7],[7,7,7],[0,0,0]],                  // L
+  null,                                        // 8: comodín, no es una pieza
+  [[0,9,0],[9,9,9],[0,9,0]],                  // +
+  [[10,0,10],[10,10,10],[0,0,0]],             // U
+  [[0,0,0,0],[11,11,11,11],[0,11,0,0],[0,0,0,0]], // Y
+  [[12]],                                      // 1×1
+  [[13,13,13],[13,0,13],[13,13,13]],          // 3×3 hueca
 ];
+
+const TETROMINOES = [1, 2, 3, 4, 5, 6, 7];
+const PENTOMINOES = [9, 10, 11];
+const SINGLE = 12;
+const HOLLOW = 13;
+const PENTOMINO_CHANCE = 0.09;
+const HOLLOW_CHANCE = 0.03;
 
 const LINE_SCORES = [0, 100, 300, 500, 800];
 
@@ -65,10 +83,18 @@ function createBoard() {
   return Array.from({ length: ROWS }, () => new Array(COLS).fill(0));
 }
 
-function randomPiece() {
-  const type = Math.floor(Math.random() * 7) + 1;
+function makePiece(type) {
   const shape = PIECES[type].map(row => [...row]);
   return { type, shape, x: Math.floor(COLS / 2) - Math.floor(shape[0].length / 2), y: 0 };
+}
+
+// La 1×1 no sale al azar: solo se entrega como recompensa.
+function randomPiece() {
+  const pick = list => list[Math.floor(Math.random() * list.length)];
+  const roll = Math.random();
+  if (roll < HOLLOW_CHANCE) return makePiece(HOLLOW);
+  if (roll < HOLLOW_CHANCE + PENTOMINO_CHANCE) return makePiece(pick(PENTOMINOES));
+  return makePiece(pick(TETROMINOES));
 }
 
 function collide(shape, ox, oy) {
@@ -235,10 +261,18 @@ function clearLines() {
     lines += cleared;
     pendingPowers += Math.floor(lines / POWER_EVERY) - Math.floor(before / POWER_EVERY);
     score += lineScore(cleared) * level;
+    if (cleared >= 4) giveReward();
     level = Math.floor(lines / 10) + 1;
     dropInterval = Math.max(100, 1000 - (level - 1) * 90);
     updateHUD();
   }
+}
+
+// Coloca la 1×1 al frente de la cola sin alargarla.
+function giveReward() {
+  queue.unshift(makePiece(SINGLE));
+  queue.pop();
+  showBanner('🎁', 'RECOMPENSA', 'Pieza 1×1 por tu Tetris', COLORS[SINGLE]);
 }
 
 function lineScore(cleared) {
@@ -285,6 +319,8 @@ function spawn() {
   }
   if (collide(current.shape, current.x, current.y)) {
     endGame();
+  } else if (current.type === HOLLOW) {
+    showBanner('🧩', 'RETO', 'Pieza 3×3 hueca', COLORS[HOLLOW]);
   }
   drawNext();
 }
@@ -401,8 +437,11 @@ function drawNext() {
   const NB = 30;
   nextCtx.clearRect(0, 0, nextCanvas.width, nextCanvas.height);
   const shape = queue[0].shape;
-  const offX = Math.floor((4 - shape[0].length) / 2);
-  const offY = Math.floor((4 - shape.length) / 2);
+  // Centra según las celdas ocupadas, no según el tamaño de la matriz.
+  const rows = shape.map((row, r) => (row.some(v => v) ? r : -1)).filter(r => r >= 0);
+  const cols = shape[0].map((_, c) => (shape.some(row => row[c]) ? c : -1)).filter(c => c >= 0);
+  const offX = (4 - cols.length) / 2 - cols[0];
+  const offY = (4 - rows.length) / 2 - rows[0];
   for (let r = 0; r < shape.length; r++)
     for (let c = 0; c < shape[r].length; c++)
       drawBlock(nextCtx, offX + c, offY + r, shape[r][c], NB);
