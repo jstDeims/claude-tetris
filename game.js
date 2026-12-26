@@ -61,6 +61,12 @@ const PENTOMINO_CHANCE = 0.09;
 const HOLLOW_CHANCE = 0.03;
 
 const LINE_SCORES = [0, 100, 300, 500, 800];
+const TSPIN_SCORES = [400, 800, 1200, 1600];
+const TSPIN_NAMES = ['T-SPIN', 'T-SPIN SINGLE', 'T-SPIN DOUBLE', 'T-SPIN TRIPLE'];
+const T_PIECE = 3;
+const MAX_COMBO_MULT = 8;
+const B2B_MULT = 1.5;
+const PERFECT_BONUS = 2000;
 
 const canvas = document.getElementById('board');
 const ctx = canvas.getContext('2d');
@@ -75,9 +81,13 @@ const overlayScore = document.getElementById('overlay-score');
 const restartBtn = document.getElementById('restart-btn');
 const effectNameEl = document.getElementById('effect-name');
 const effectInfoEl = document.getElementById('effect-info');
+const comboValueEl = document.getElementById('combo-value');
+const comboInfoEl = document.getElementById('combo-info');
+const soundStateEl = document.getElementById('sound-state');
 
 let board, current, queue, score, lines, level, paused, gameOver, lastTime, dropAccum, dropInterval, animId;
 let pendingPowers, freezeLeft;
+let combo, b2b, lastActionRotate;
 
 function createBoard() {
   return Array.from({ length: ROWS }, () => new Array(COLS).fill(0));
@@ -126,6 +136,7 @@ function tryRotate() {
     if (!collide(rotated, current.x + kick, current.y)) {
       current.shape = rotated;
       current.x += kick;
+      lastActionRotate = true;
       return;
     }
   }
@@ -237,6 +248,7 @@ function applyPower(piece) {
   const anchor = anchorCell(piece.shape);
   POWER_EFFECTS[piece.power](piece.y + anchor.r, piece.x + anchor.c);
   showBanner(power.icon, power.name, power.desc, power.color);
+  playSound(piece.power);
 }
 
 function merge() {
@@ -246,10 +258,17 @@ function merge() {
         board[current.y + r][current.x + c] = current.shape[r][c];
 }
 
+// Quita las filas completas y devuelve cuántas eran. La puntuación va en scoreLock().
 function clearLines() {
   let cleared = 0;
+  const ys = [];
   for (let r = ROWS - 1; r >= 0; r--) {
     if (isFullRow(board[r])) {
+      const y = (r - cleared) * BLOCK; // posición de la fila antes de quitar las de abajo
+      ys.push(y);
+      board[r].forEach((v, c) => {
+        if (v) spawnParticles((c + 0.5) * BLOCK, y + BLOCK / 2, cellColor(v, c, r), 4);
+      });
       board.splice(r, 1);
       board.unshift(new Array(COLS).fill(0));
       cleared++;
@@ -260,11 +279,63 @@ function clearLines() {
     const before = lines;
     lines += cleared;
     pendingPowers += Math.floor(lines / POWER_EVERY) - Math.floor(before / POWER_EVERY);
-    score += lineScore(cleared) * level;
+    addEffect('rows', { ys, size: BLOCK }, 350);
     if (cleared >= 4) giveReward();
     level = Math.floor(lines / 10) + 1;
     dropInterval = Math.max(100, 1000 - (level - 1) * 90);
     updateHUD();
+  }
+  return cleared;
+}
+
+// T-spin: la última acción fue rotar la T y 3 de sus 4 esquinas están ocupadas.
+function isTSpin() {
+  if (current.type !== T_PIECE || !lastActionRotate) return false;
+  const corners = [[0, 0], [0, 2], [2, 0], [2, 2]];
+  const filled = corners.filter(([r, c]) => {
+    const x = current.x + c;
+    const y = current.y + r;
+    return x < 0 || x >= COLS || y >= ROWS || (y >= 0 && board[y][x]);
+  });
+  return filled.length >= 3;
+}
+
+// Puntúa el asentamiento (combo, T-spin, B2B, Perfect Clear) y avisa al jugador.
+function scoreLock(cleared, tspin, atLevel) {
+  combo = cleared ? combo + 1 : 0;
+  const difficult = cleared >= 4 || (tspin && cleared > 0);
+  const isB2B = difficult && b2b;
+  if (cleared) b2b = difficult;
+
+  let base = lineScore(cleared);
+  if (tspin) base = cleared < TSPIN_SCORES.length ? TSPIN_SCORES[cleared] : base;
+  const multiplier = (isB2B ? B2B_MULT : 1) * Math.min(Math.max(combo, 1), MAX_COMBO_MULT);
+  let points = Math.round(base * atLevel * multiplier);
+
+  const perfect = cleared > 0 && board.every(row => row.every(v => !v));
+  const bonus = perfect ? PERFECT_BONUS * atLevel : 0;
+  points += bonus;
+  score += points;
+
+  const gained = `+${points.toLocaleString()} puntos`;
+  if (tspin) {
+    showBanner('🌪️', TSPIN_NAMES[Math.min(cleared, 3)], gained, '#ba68c8');
+    flash('#ba68c8', 250);
+    playSound('tspin');
+  } else if (cleared >= 4) {
+    showBanner('🔥', 'TETRIS', gained, '#4dd0e1');
+    flash('#4dd0e1', 300);
+    shake(8, 400);
+    playSound('tetris');
+  } else if (cleared) {
+    playSound('line', (combo - 1) * 2);
+  }
+  if (isB2B) showBanner('🔁', 'BACK TO BACK', `Puntos ×${B2B_MULT}`, '#ffd54f');
+  if (combo >= 2) showCombo(combo, points);
+  if (perfect) {
+    showBanner('✨', 'PERFECT CLEAR', `Bono +${bonus.toLocaleString()}`, '#81c784');
+    rain(120);
+    playSound('perfect');
   }
 }
 
@@ -287,6 +358,7 @@ function ghostY() {
 
 function hardDrop() {
   const gy = ghostY();
+  if (gy > current.y) lastActionRotate = false;
   score += (gy - current.y) * 2;
   current.y = gy;
   lockPiece();
@@ -295,6 +367,7 @@ function hardDrop() {
 function softDrop() {
   if (!collide(current.shape, current.x, current.y + 1)) {
     current.y++;
+    lastActionRotate = false;
     score += 1;
     updateHUD();
   } else {
@@ -303,15 +376,18 @@ function softDrop() {
 }
 
 function lockPiece() {
+  const tspin = isTSpin();
+  const atLevel = level;
   merge();
   if (current.power) applyPower(current);
-  clearLines();
+  scoreLock(clearLines(), tspin, atLevel);
   spawn();
   updateHUD();
 }
 
 function spawn() {
   current = queue.shift();
+  lastActionRotate = false;
   queue.push(randomPiece());
   if (pendingPowers > 0 && !queue[0].power) {
     queue[0].power = randomPower();
@@ -429,8 +505,18 @@ function updateEffectPanel() {
     name = `${POWERS[queue[0].power].icon} ${POWERS[queue[0].power].name}`;
     info = 'Es la siguiente pieza';
   }
-  if (effectNameEl.textContent !== name) effectNameEl.textContent = name;
-  if (effectInfoEl.textContent !== info) effectInfoEl.textContent = info;
+  setText(effectNameEl, name);
+  setText(effectInfoEl, info);
+  setText(comboValueEl, combo >= 2 ? `x${Math.min(combo, MAX_COMBO_MULT)}` : '—');
+  setText(comboInfoEl, b2b ? 'B2B preparado' : '');
+}
+
+function setText(el, text) {
+  if (el.textContent !== text) el.textContent = text;
+}
+
+function updateSoundState() {
+  soundStateEl.textContent = isMuted() ? 'sonido: no' : 'sonido: sí';
 }
 
 function drawNext() {
@@ -486,6 +572,7 @@ function loop(ts) {
     dropAccum = 0;
     if (!collide(current.shape, current.x, current.y + 1)) {
       current.y++;
+      lastActionRotate = false;
     } else {
       lockPiece();
     }
@@ -506,6 +593,8 @@ function init() {
   lastTime = performance.now();
   pendingPowers = 0;
   freezeLeft = 0;
+  combo = 0;
+  b2b = false;
   clearEffects();
   queue = Array.from({ length: QUEUE_SIZE }, randomPiece);
   spawn();
@@ -517,14 +606,21 @@ function init() {
 
 document.addEventListener('keydown', e => {
   if (e.code === 'KeyP') { togglePause(); return; }
+  if (e.code === 'KeyM') { toggleMute(); updateSoundState(); return; }
   if (e.code.startsWith('Arrow')) e.preventDefault(); // evita que la página se desplace
   if (paused || gameOver) return;
   switch (e.code) {
     case 'ArrowLeft':
-      if (!collide(current.shape, current.x - 1, current.y)) current.x--;
+      if (!collide(current.shape, current.x - 1, current.y)) {
+        current.x--;
+        lastActionRotate = false;
+      }
       break;
     case 'ArrowRight':
-      if (!collide(current.shape, current.x + 1, current.y)) current.x++;
+      if (!collide(current.shape, current.x + 1, current.y)) {
+        current.x++;
+        lastActionRotate = false;
+      }
       break;
     case 'ArrowDown':
       softDrop();
@@ -559,5 +655,6 @@ themeBtn.addEventListener('click', () => {
 });
 
 applyTheme(document.documentElement.dataset.theme || 'dark');
+updateSoundState();
 
 init();

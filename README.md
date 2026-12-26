@@ -43,6 +43,7 @@ Es una versión jugable del Tetris clásico con todas las mecánicas que esperar
 - **Sistema de puntuación** clásico de Tetris (100 / 300 / 500 / 800 multiplicado por nivel).
 - **Niveles** que aumentan cada 10 líneas y aceleran la caída.
 - **Pausa** y **Game Over** con opción de reinicio.
+- **Combos y multiplicadores** con efectos y sonido (ver [Combos](#combos-y-multiplicadores)).
 - **Power-ups** aleatorios con efectos en pantalla (ver [Power-ups](#power-ups)).
 
 ---
@@ -87,6 +88,7 @@ Después abre `http://localhost:8000` en el navegador.
 | `↓`       | Soft drop (bajar más rápido)      |
 | `Espacio` | Hard drop (caída instantánea)     |
 | `P`       | Pausar / reanudar                 |
+| `M`       | Activar / silenciar el sonido     |
 
 ---
 
@@ -113,6 +115,19 @@ Las filas que ya están completas no se destruyen: se cobran como líneas. Bomba
 | Pentominós `+`, `U`, `Y` | 9 % de las veces |
 | 3×3 hueca (reto)        | 3 % de las veces |
 | 1×1 (recompensa)        | Justo después de limpiar 4 o más líneas de golpe |
+
+---
+
+## Combos y multiplicadores
+
+| Logro         | Condición | Puntos |
+| ------------- | --------- | ------ |
+| Combo         | Limpiar líneas con piezas consecutivas | ×2, ×3, ×4… hasta ×8 |
+| T-spin        | Rotar la T como última acción con 3 de 4 esquinas ocupadas | 400 / 800 / 1200 / 1600 (0 a 3 líneas) |
+| Back to Back  | Dos limpiezas difíciles seguidas (Tetris o T-spin con líneas) | ×1,5 |
+| Perfect Clear | Dejar el tablero vacío al limpiar | +2000 |
+
+Todos los puntos se multiplican por el nivel.
 
 ---
 
@@ -148,7 +163,7 @@ Contiene toda la lógica del juego. A grandes rasgos:
 
 ### 4. `effects.js`
 
-Carteles, partículas, destellos, sacudida y animaciones de los power-ups. Solo dibuja encima del tablero y respeta la preferencia de _movimiento reducido_ del sistema.
+Carteles, partículas, destellos, sacudida, animaciones y sonidos (Web Audio, sin archivos). Solo dibuja encima del tablero y respeta la preferencia de _movimiento reducido_ del sistema.
 
 ### Flujo del juego
 
@@ -191,7 +206,7 @@ Cuando una pieza recién generada ya colisiona al aparecer (`spawn`), se dispara
 ├── index.html      # Estructura del DOM y canvas
 ├── style.css       # Estilos del juego (dark theme)
 ├── game.js         # Lógica del juego
-├── effects.js      # Efectos visuales
+├── effects.js      # Efectos visuales y sonido
 └── README.md
 ```
 

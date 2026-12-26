@@ -1,17 +1,89 @@
 'use strict';
 
-// Efectos visuales. Solo dibujan encima del tablero: nunca cambian el estado del juego.
+// Efectos visuales y sonido. Solo dibujan encima del tablero: nunca cambian el estado del juego.
 
 const fxCanvas = document.getElementById('board');
 const fxReducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
 
 const BANNER_TIME = 1800;
+const MAX_BANNERS = 5;
+const COMBO_TIME = 1500;
+const COMBO_COLORS = ['#81c784', '#ffd54f', '#ffb74d', '#e57373', '#f06292', '#ba68c8', '#7aa2f7'];
+
+// Cada sonido: forma de onda, notas en Hz y duración de cada nota en segundos.
+const SOUNDS = {
+  line:    { wave: 'square',   notes: [523, 659],                  step: 0.07 },
+  tetris:  { wave: 'square',   notes: [523, 659, 784, 1047],       step: 0.09 },
+  tspin:   { wave: 'triangle', notes: [440, 880, 660, 1320],       step: 0.07 },
+  perfect: { wave: 'triangle', notes: [523, 784, 1047, 1319, 1568], step: 0.12 },
+  bomb:    { wave: 'sawtooth', notes: [160, 110, 70],              step: 0.09 },
+  ray:     { wave: 'square',   notes: [1760, 880, 1760, 440],      step: 0.04 },
+  dye:     { wave: 'sine',     notes: [660, 830, 990, 1320],       step: 0.08 },
+  gravity: { wave: 'triangle', notes: [600, 450, 300, 200],        step: 0.06 },
+  freeze:  { wave: 'sine',     notes: [1568, 2093, 1568],          step: 0.11 },
+};
+
+let fxAudio = null;
+let fxMuted = localStorage.getItem('muted') === '1';
 
 let fxItems = [];
 let fxParticles = [];
 let fxBanners = [];
 let fxFlash = null;
 let fxShake = null;
+let fxCombo = null;
+
+function isMuted() {
+  return fxMuted;
+}
+
+function toggleMute() {
+  fxMuted = !fxMuted;
+  localStorage.setItem('muted', fxMuted ? '1' : '0');
+}
+
+// semitones sube el tono (se usa para que el combo suene cada vez más agudo).
+function playSound(name, semitones = 0) {
+  if (fxMuted || !window.AudioContext) return;
+  fxAudio ??= new window.AudioContext();
+  if (fxAudio.state === 'suspended') fxAudio.resume();
+
+  const { wave, notes, step } = SOUNDS[name];
+  const ratio = 2 ** (semitones / 12);
+  notes.forEach((freq, i) => {
+    const start = fxAudio.currentTime + i * step;
+    const osc = fxAudio.createOscillator();
+    const gain = fxAudio.createGain();
+    osc.type = wave;
+    osc.frequency.value = freq * ratio;
+    gain.gain.setValueAtTime(0.06, start);
+    gain.gain.exponentialRampToValueAtTime(0.001, start + step * 1.6);
+    osc.connect(gain).connect(fxAudio.destination);
+    osc.start(start);
+    osc.stop(start + step * 1.6);
+  });
+}
+
+function showCombo(count, points) {
+  fxCombo = { count, points, t: 0 };
+}
+
+// Lluvia de partículas desde arriba (Perfect Clear).
+function rain(count) {
+  if (fxReducedMotion.matches) return;
+  for (let i = 0; i < count; i++) {
+    fxParticles.push({
+      x: Math.random() * fxCanvas.width,
+      y: -Math.random() * 200,
+      color: COMBO_COLORS[i % COMBO_COLORS.length],
+      vx: (Math.random() - 0.5) * 0.05,
+      vy: 0,
+      size: 3 + Math.random() * 5,
+      t: 0,
+      dur: 900 + Math.random() * 600,
+    });
+  }
+}
 
 function clearEffects() {
   fxItems = [];
@@ -19,12 +91,13 @@ function clearEffects() {
   fxBanners = [];
   fxFlash = null;
   fxShake = null;
+  fxCombo = null;
   fxCanvas.style.transform = '';
 }
 
 function showBanner(icon, title, subtitle, color) {
   fxBanners.push({ icon, title, subtitle, color, t: 0 });
-  if (fxBanners.length > 3) fxBanners.shift();
+  if (fxBanners.length > MAX_BANNERS) fxBanners.shift();
 }
 
 function spawnParticles(x, y, color, count) {
@@ -52,7 +125,7 @@ function shake(intensity, duration) {
   fxShake = { intensity, dur: duration, t: 0 };
 }
 
-// type: 'ring' | 'cross' | 'wave' | 'streaks'
+// type: 'ring' | 'cross' | 'wave' | 'streaks' | 'rows'
 function addEffect(type, data, duration) {
   fxItems.push({ type, ...data, t: 0, dur: duration });
 }
@@ -73,6 +146,7 @@ function updateEffects(dt) {
   fxBanners = fxBanners.filter(b => b.t < BANNER_TIME);
 
   if (fxFlash && (fxFlash.t += dt) >= fxFlash.dur) fxFlash = null;
+  if (fxCombo && (fxCombo.t += dt) >= COMBO_TIME) fxCombo = null;
 
   if (fxShake) {
     fxShake.t += dt;
@@ -102,6 +176,13 @@ function drawBolt(context, x1, y1, x2, y2) {
 }
 
 const FX_DRAWERS = {
+  rows(context, item, k) {
+    const width = context.canvas.width * (1 - k);
+    context.globalAlpha = 1 - k;
+    context.fillStyle = '#ffffff';
+    for (const y of item.ys)
+      context.fillRect((context.canvas.width - width) / 2, y + item.size * k / 2, width, item.size * (1 - k));
+  },
   ring(context, item, k) {
     context.globalAlpha = 1 - k;
     context.fillStyle = 'rgba(255, 180, 60, 0.45)';
@@ -171,6 +252,30 @@ function drawBanner(context, banner, index) {
   context.restore();
 }
 
+// Texto "COMBO xN": más grande y de otro color cuanto más largo es el combo.
+function drawCombo(context) {
+  const { count, points, t } = fxCombo;
+  const size = Math.min(24 + count * 4, 52);
+  const color = COMBO_COLORS[(count - 2) % COMBO_COLORS.length];
+  const pop = fxReducedMotion.matches ? 1 : 1 + Math.max(0, 1 - t / 250) * 0.6;
+  context.save();
+  context.translate(context.canvas.width / 2, context.canvas.height - 100);
+  context.scale(pop, pop);
+  context.globalAlpha = Math.min(1, (COMBO_TIME - t) / 300);
+  context.textAlign = 'center';
+  context.textBaseline = 'middle';
+  context.lineWidth = 5;
+  context.strokeStyle = 'rgba(10, 10, 20, 0.9)';
+  context.fillStyle = color;
+  context.font = `900 ${size}px system-ui, sans-serif`;
+  context.strokeText(`COMBO x${count}`, 0, 0, 280);
+  context.fillText(`COMBO x${count}`, 0, 0, 280);
+  context.font = '800 16px system-ui, sans-serif';
+  context.strokeText(`+${points.toLocaleString()}`, 0, size * 0.75);
+  context.fillText(`+${points.toLocaleString()}`, 0, size * 0.75);
+  context.restore();
+}
+
 // Borde de hielo y cuenta atrás mientras la caída está congelada.
 function drawFrost(context, msLeft) {
   const { width, height } = context.canvas;
@@ -214,4 +319,5 @@ function drawEffects(context) {
   }
 
   fxBanners.forEach((banner, i) => drawBanner(context, banner, i));
+  if (fxCombo) drawCombo(context);
 }
