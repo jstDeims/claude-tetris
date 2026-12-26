@@ -13,7 +13,23 @@ const COLORS = [
   '#e57373', // Z - red
   '#7986cb', // J - indigo
   '#ffb74d', // L - orange
+  '#ffffff', // 8: comodín (se dibuja arcoíris)
 ];
+
+const WILD = 8;
+const MAX_WILD_GAPS = 2;
+const QUEUE_SIZE = 5;
+const POWER_EVERY = 2;
+const FREEZE_TIME = 5000;
+const MAX_DT = 100;
+
+const POWERS = {
+  bomb:    { icon: '💣', name: 'BOMBA',    desc: 'Área 3×3 destruida',           color: '#ff7043' },
+  ray:     { icon: '⚡', name: 'RAYO',     desc: 'Fila y columna eliminadas',    color: '#40c4ff' },
+  dye:     { icon: '🎨', name: 'TINTE',    desc: 'Un color ahora es comodín',    color: '#f06292' },
+  gravity: { icon: '🌀', name: 'GRAVEDAD', desc: 'Huecos compactados',           color: '#b388ff' },
+  freeze:  { icon: '❄️', name: 'CONGELAR', desc: 'Caída detenida durante 5 s',   color: '#81d4fa' },
+};
 
 const PIECES = [
   null,
@@ -39,8 +55,11 @@ const overlay = document.getElementById('overlay');
 const overlayTitle = document.getElementById('overlay-title');
 const overlayScore = document.getElementById('overlay-score');
 const restartBtn = document.getElementById('restart-btn');
+const effectNameEl = document.getElementById('effect-name');
+const effectInfoEl = document.getElementById('effect-info');
 
-let board, current, next, score, lines, level, paused, gameOver, lastTime, dropAccum, dropInterval, animId;
+let board, current, queue, score, lines, level, paused, gameOver, lastTime, dropAccum, dropInterval, animId;
+let pendingPowers, freezeLeft;
 
 function createBoard() {
   return Array.from({ length: ROWS }, () => new Array(COLS).fill(0));
@@ -86,6 +105,114 @@ function tryRotate() {
   }
 }
 
+function randomPower() {
+  const keys = Object.keys(POWERS);
+  return keys[Math.floor(Math.random() * keys.length)];
+}
+
+// Celda ocupada más cercana al centro de la pieza: ahí actúa su power-up.
+function anchorCell(shape) {
+  const midR = (shape.length - 1) / 2;
+  const midC = (shape[0].length - 1) / 2;
+  let best = null;
+  for (let r = 0; r < shape.length; r++)
+    for (let c = 0; c < shape[r].length; c++) {
+      if (!shape[r][c]) continue;
+      const dist = (r - midR) ** 2 + (c - midC) ** 2;
+      if (!best || dist < best.dist) best = { r, c, dist };
+    }
+  return best;
+}
+
+// Una fila está completa si sus comodines cubren los huecos que le faltan.
+function isFullRow(row) {
+  const gaps = row.filter(v => v === 0).length;
+  const wilds = row.filter(v => v === WILD).length;
+  return gaps <= Math.min(wilds, MAX_WILD_GAPS);
+}
+
+function cellColor(value, x, y) {
+  if (value !== WILD) return COLORS[value];
+  return `hsl(${(performance.now() / 8 + (x + y) * 35) % 360}, 85%, 65%)`;
+}
+
+// Vacía celdas (salvo las de filas ya completas, que se cobran como líneas) y puntúa.
+function destroyCells(cells) {
+  let destroyed = 0;
+  const full = board.map(isFullRow);
+  for (const [r, c] of cells) {
+    if (r < 0 || r >= ROWS || c < 0 || c >= COLS || full[r] || !board[r][c]) continue;
+    spawnParticles((c + 0.5) * BLOCK, (r + 0.5) * BLOCK, cellColor(board[r][c], c, r), 6);
+    board[r][c] = 0;
+    destroyed++;
+  }
+  score += destroyed * 10 * level;
+}
+
+const POWER_EFFECTS = {
+  bomb(row, col) {
+    const cells = [];
+    for (let r = row - 1; r <= row + 1; r++)
+      for (let c = col - 1; c <= col + 1; c++) cells.push([r, c]);
+    destroyCells(cells);
+    addEffect('ring', { x: (col + 0.5) * BLOCK, y: (row + 0.5) * BLOCK, radius: BLOCK * 3 }, 500);
+    shake(10, 450);
+    flash('#ff7043', 250);
+  },
+  ray(row, col) {
+    const cells = [];
+    for (let r = 0; r < ROWS; r++) if (r !== row) cells.push([r, col]);
+    const removeRow = !isFullRow(board[row]);
+    if (removeRow) for (let c = 0; c < COLS; c++) cells.push([row, c]);
+    destroyCells(cells);
+    if (removeRow) {
+      board.splice(row, 1);
+      board.unshift(new Array(COLS).fill(0));
+    }
+    addEffect('cross', { x: (col + 0.5) * BLOCK, y: (row + 0.5) * BLOCK }, 500);
+    flash('#e1f5fe', 300);
+  },
+  dye(row, col) {
+    const count = {};
+    for (const v of board.flat())
+      if (v && v !== WILD) count[v] = (count[v] || 0) + 1;
+    const top = Number(Object.keys(count).sort((a, b) => count[b] - count[a])[0]);
+    const cells = [];
+    for (let r = 0; r < ROWS; r++)
+      for (let c = 0; c < COLS; c++)
+        if (board[r][c] === top) {
+          board[r][c] = WILD;
+          cells.push({ x: c * BLOCK, y: r * BLOCK });
+        }
+    addEffect('wave', { x: (col + 0.5) * BLOCK, y: (row + 0.5) * BLOCK, cells, size: BLOCK }, 700);
+  },
+  gravity() {
+    const streaks = [];
+    for (let c = 0; c < COLS; c++) {
+      const column = board.map(row => row[c]);
+      const filled = column.filter(v => v);
+      const oldTop = column.findIndex(v => v);
+      const newTop = ROWS - filled.length;
+      for (let r = 0; r < ROWS; r++) board[r][c] = r < newTop ? 0 : filled[r - newTop];
+      if (column.some((v, r) => v !== board[r][c]))
+        streaks.push({ x: (c + 0.5) * BLOCK, from: oldTop * BLOCK, to: ROWS * BLOCK });
+    }
+    addEffect('streaks', { lines: streaks }, 600);
+    shake(4, 300);
+  },
+  freeze() {
+    freezeLeft = FREEZE_TIME;
+    flash('#81d4fa', 350);
+  },
+};
+
+function applyPower(piece) {
+  const power = POWERS[piece.power];
+  const anchor = anchorCell(piece.shape);
+  POWER_EFFECTS[piece.power](piece.y + anchor.r, piece.x + anchor.c);
+  showBanner(power.icon, power.name, power.desc, power.color);
+}
+
 function merge() {
   for (let r = 0; r < current.shape.length; r++)
     for (let c = 0; c < current.shape[r].length; c++)
@@ -96,7 +223,7 @@ function merge() {
 function clearLines() {
   let cleared = 0;
   for (let r = ROWS - 1; r >= 0; r--) {
-    if (board[r].every(v => v !== 0)) {
+    if (isFullRow(board[r])) {
       board.splice(r, 1);
       board.unshift(new Array(COLS).fill(0));
       cleared++;
@@ -104,12 +231,18 @@ function clearLines() {
     }
   }
   if (cleared) {
+    const before = lines;
     lines += cleared;
-    score += (LINE_SCORES[cleared] || 0) * level;
+    pendingPowers += Math.floor(lines / POWER_EVERY) - Math.floor(before / POWER_EVERY);
+    score += lineScore(cleared) * level;
     level = Math.floor(lines / 10) + 1;
     dropInterval = Math.max(100, 1000 - (level - 1) * 90);
     updateHUD();
   }
+}
+
+function lineScore(cleared) {
+  return cleared < LINE_SCORES.length ? LINE_SCORES[cleared] : 800 + 400 * (cleared - 4);
 }
 
 function ghostY() {
@@ -137,13 +270,19 @@ function softDrop() {
 
 function lockPiece() {
   merge();
+  if (current.power) applyPower(current);
   clearLines();
   spawn();
+  updateHUD();
 }
 
 function spawn() {
-  current = next;
-  next = randomPiece();
+  current = queue.shift();
+  queue.push(randomPiece());
+  if (pendingPowers > 0 && !queue[0].power) {
+    queue[0].power = randomPower();
+    pendingPowers--;
+  }
   if (collide(current.shape, current.x, current.y)) {
     endGame();
   }
@@ -158,7 +297,7 @@ function updateHUD() {
 
 function drawBlock(context, x, y, colorIndex, size, alpha) {
   if (!colorIndex) return;
-  const color = COLORS[colorIndex];
+  const color = cellColor(colorIndex, x, y);
   context.globalAlpha = alpha ?? 1;
   context.fillStyle = color;
   context.fillRect(x * size + 1, y * size + 1, size - 2, size - 2);
@@ -205,17 +344,69 @@ function draw() {
   for (let r = 0; r < current.shape.length; r++)
     for (let c = 0; c < current.shape[r].length; c++)
       drawBlock(ctx, current.x + c, current.y + r, current.shape[r][c], BLOCK);
+  drawPowerMark(ctx, current, current.x, current.y, BLOCK);
+
+  if (freezeLeft > 0) drawFrost(ctx, freezeLeft);
+  drawEffects(ctx);
+
+  if (queue[0].power) drawNext(); // el brillo del power-up está animado
+  updateEffectPanel();
+}
+
+// Brillo pulsante sobre toda la pieza e icono en su celda ancla.
+function drawPowerMark(context, piece, px, py, size) {
+  if (!piece.power) return;
+  const pulse = (Math.sin(performance.now() / 150) + 1) / 2;
+  context.save();
+  context.strokeStyle = POWERS[piece.power].color;
+  context.shadowColor = POWERS[piece.power].color;
+  context.shadowBlur = 6 + pulse * 14;
+  context.lineWidth = 2;
+  context.fillStyle = `rgba(255,255,255,${pulse * 0.35})`;
+  for (let r = 0; r < piece.shape.length; r++)
+    for (let c = 0; c < piece.shape[r].length; c++) {
+      if (!piece.shape[r][c]) continue;
+      context.fillRect((px + c) * size + 1, (py + r) * size + 1, size - 2, size - 2);
+      context.strokeRect((px + c) * size + 2, (py + r) * size + 2, size - 4, size - 4);
+    }
+  const anchor = anchorCell(piece.shape);
+  context.shadowBlur = 0;
+  context.fillStyle = '#000';
+  context.font = `${size * 0.65}px system-ui, sans-serif`;
+  context.textAlign = 'center';
+  context.textBaseline = 'middle';
+  context.fillText(POWERS[piece.power].icon, (px + anchor.c + 0.5) * size, (py + anchor.r + 0.55) * size);
+  context.restore();
+}
+
+function updateEffectPanel() {
+  let name = '—';
+  const toNext = POWER_EVERY - (lines % POWER_EVERY);
+  let info = `Power-up en ${toNext} ${toNext === 1 ? 'línea' : 'líneas'}`;
+  if (freezeLeft > 0) {
+    name = `${POWERS.freeze.icon} ${POWERS.freeze.name}`;
+    info = `${(freezeLeft / 1000).toFixed(1)} s restantes`;
+  } else if (current.power) {
+    name = `${POWERS[current.power].icon} ${POWERS[current.power].name}`;
+    info = 'En juego: colócala';
+  } else if (queue[0].power) {
+    name = `${POWERS[queue[0].power].icon} ${POWERS[queue[0].power].name}`;
+    info = 'Es la siguiente pieza';
+  }
+  if (effectNameEl.textContent !== name) effectNameEl.textContent = name;
+  if (effectInfoEl.textContent !== info) effectInfoEl.textContent = info;
 }
 
 function drawNext() {
   const NB = 30;
   nextCtx.clearRect(0, 0, nextCanvas.width, nextCanvas.height);
-  const shape = next.shape;
+  const shape = queue[0].shape;
   const offX = Math.floor((4 - shape[0].length) / 2);
   const offY = Math.floor((4 - shape.length) / 2);
   for (let r = 0; r < shape.length; r++)
     for (let c = 0; c < shape[r].length; c++)
       drawBlock(nextCtx, offX + c, offY + r, shape[r][c], NB);
+  drawPowerMark(nextCtx, queue[0], offX, offY, NB);
 }
 
 function endGame() {
@@ -230,8 +421,9 @@ function togglePause() {
   if (gameOver) return;
   paused = !paused;
   if (!paused) {
+    overlay.classList.add('hidden');
     lastTime = performance.now();
-    loop(lastTime);
+    animId = requestAnimationFrame(loop);
   } else {
     cancelAnimationFrame(animId);
     overlayTitle.textContent = 'PAUSA';
@@ -241,9 +433,16 @@ function togglePause() {
 }
 
 function loop(ts) {
-  const dt = ts - lastTime;
+  // Limitado para que volver a una pestaña en segundo plano no produzca saltos.
+  const dt = Math.min(MAX_DT, Math.max(0, ts - lastTime));
   lastTime = ts;
-  dropAccum += dt;
+  updateEffects(dt);
+  if (freezeLeft > 0) {
+    freezeLeft = Math.max(0, freezeLeft - dt);
+    dropAccum = 0;
+  } else {
+    dropAccum += dt;
+  }
   if (dropAccum >= dropInterval) {
     dropAccum = 0;
     if (!collide(current.shape, current.x, current.y + 1)) {
@@ -266,7 +465,10 @@ function init() {
   dropInterval = 1000;
   dropAccum = 0;
   lastTime = performance.now();
-  next = randomPiece();
+  pendingPowers = 0;
+  freezeLeft = 0;
+  clearEffects();
+  queue = Array.from({ length: QUEUE_SIZE }, randomPiece);
   spawn();
   updateHUD();
   overlay.classList.add('hidden');
@@ -276,6 +478,7 @@ function init() {
 
 document.addEventListener('keydown', e => {
   if (e.code === 'KeyP') { togglePause(); return; }
+  if (e.code.startsWith('Arrow')) e.preventDefault(); // evita que la página se desplace
   if (paused || gameOver) return;
   switch (e.code) {
     case 'ArrowLeft':

@@ -148,6 +148,25 @@ body {
   border-radius: 4px;
 }
 
+.panel-left {
+  text-align: right;
+}
+
+.panel-left .controls ul {
+  align-items: flex-end;
+}
+
+.effect-name {
+  font-size: 16px;
+  font-weight: 800;
+  color: var(--accent);
+}
+
+.effect-info {
+  font-size: 12px;
+  color: var(--muted);
+}
+
 /* ---- Controles ---- */
 .controls ul {
   list-style: none;

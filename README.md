@@ -42,6 +42,7 @@ Es una versión jugable del Tetris clásico con todas las mecánicas que esperar
 - **Sistema de puntuación** clásico de Tetris (100 / 300 / 500 / 800 multiplicado por nivel).
 - **Niveles** que aumentan cada 10 líneas y aceleran la caída.
 - **Pausa** y **Game Over** con opción de reinicio.
+- **Power-ups** aleatorios con efectos en pantalla (ver [Power-ups](#power-ups)).
 
 ---
 
@@ -88,9 +89,25 @@ Después abre `http://localhost:8000` en el navegador.
 
 ---
 
+## Power-ups
+
+Cada 2 líneas eliminadas, una pieza de la vista `NEXT` recibe un power-up al azar. Se reconoce por su brillo y su icono, y se activa al asentarse, centrado en la celda del icono.
+
+| Power-up    | Efecto |
+| ----------- | ------ |
+| 💣 Bomba    | Destruye un área de 3×3 |
+| ⚡ Rayo     | Elimina la fila y vacía la columna |
+| 🎨 Tinte    | El color más abundante se convierte en comodín. Cada comodín cubre un hueco de su fila (máximo 2) |
+| 🌀 Gravedad | Compacta los huecos de cada columna |
+| ❄️ Congelar | Detiene la caída automática durante 5 segundos |
+
+Las filas que ya están completas no se destruyen: se cobran como líneas. Bomba y Rayo dan 10 puntos × nivel por celda destruida.
+
+---
+
 ## Cómo funciona
 
-El juego se compone de tres archivos que cooperan:
+El juego se compone de cuatro archivos que cooperan:
 
 ### 1. `index.html`
 
@@ -114,17 +131,21 @@ Contiene toda la lógica del juego. A grandes rasgos:
 - **Wall kicks** (`tryRotate`): si la rotación choca, intenta desplazar la pieza ±1 y ±2 columnas antes de descartar el giro.
 - **Game loop** (`loop`): basado en `requestAnimationFrame`, acumula el tiempo transcurrido y baja la pieza una fila cuando se supera `dropInterval`.
 - **Limpieza de líneas** (`clearLines`): recorre el tablero de abajo hacia arriba; cada fila completa se elimina y se inserta una vacía en la cima.
-- **Puntuación**: usa la tabla clásica `[0, 100, 300, 500, 800]` multiplicada por el nivel actual; el hard drop suma 2 puntos por celda recorrida y el soft drop 1 punto por fila.
+- **Puntuación**: usa la tabla clásica `[0, 100, 300, 500, 800]` (más 400 por cada línea por encima de 4) multiplicada por el nivel actual; el hard drop suma 2 puntos por celda recorrida y el soft drop 1 punto por fila.
 - **Nivel y velocidad**: el nivel sube cada 10 líneas; la velocidad de caída se calcula como `max(100, 1000 − (level − 1) × 90)` milisegundos.
 - **Ghost piece** (`ghostY`): proyecta la posición final de la pieza actual hacia abajo y la dibuja con `globalAlpha = 0.2`.
+
+### 4. `effects.js`
+
+Carteles, partículas, destellos, sacudida y animaciones de los power-ups. Solo dibuja encima del tablero y respeta la preferencia de _movimiento reducido_ del sistema.
 
 ### Flujo del juego
 
 ```
 init()
   ├─ createBoard()                  → matriz vacía
-  ├─ next = randomPiece()
-  ├─ spawn()                        → mueve next a current y genera nueva next
+  ├─ queue = 5 × randomPiece()
+  ├─ spawn()                        → saca current de la cola y añade una pieza
   └─ requestAnimationFrame(loop)
         ↓
    loop(timestamp)
@@ -158,7 +179,8 @@ Cuando una pieza recién generada ya colisiona al aparecer (`spawn`), se dispara
 03-tetris/
 ├── index.html      # Estructura del DOM y canvas
 ├── style.css       # Estilos del juego (dark theme)
-├── game.js         # Toda la lógica del Tetris (~300 líneas)
+├── game.js         # Lógica del juego
+├── effects.js      # Efectos visuales
 └── README.md
 ```
 
