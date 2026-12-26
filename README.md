@@ -41,8 +41,9 @@ Es una versión jugable del Tetris clásico con todas las mecánicas que esperar
 - **Pieza fantasma** (_ghost piece_): muestra dónde aterrizará la pieza actual.
 - **Vista previa** de la siguiente pieza.
 - **Sistema de puntuación** clásico de Tetris (100 / 300 / 500 / 800 multiplicado por nivel).
-- **Niveles** que aumentan cada 10 líneas y aceleran la caída.
+- **Niveles** que aceleran la caída: los normales se superan con 10 líneas.
 - **Pausa** y **Game Over** con opción de reinicio.
+- **Desafíos con objetivos** en los niveles pares (ver [Desafíos](#desafíos)).
 - **Combos y multiplicadores** con efectos y sonido (ver [Combos](#combos-y-multiplicadores)).
 - **Power-ups** aleatorios con efectos en pantalla (ver [Power-ups](#power-ups)).
 
@@ -131,6 +132,22 @@ Todos los puntos se multiplican por el nivel.
 
 ---
 
+## Desafíos
+
+Los niveles impares son normales. Los pares tienen un objetivo, que se muestra debajo del tablero.
+
+| Nivel | Desafío | Se supera al |
+| ----- | ------- | ------------ |
+| 2  | Contrarreloj | Limpiar 40 líneas en 2 minutos |
+| 4  | Basura que sube cada 10 s | Sobrevivir 60 s |
+| 6  | Bloques fijos pre-colocados | Eliminar todos los bloques fijos |
+| 8  | Piezas invisibles al asentarse | Limpiar 10 líneas |
+| 10 | Rotación inversa | Limpiar 10 líneas |
+
+Desde el nivel 12 el ciclo se repite. Superar un desafío da 1000 × nivel. Si se agota el tiempo del contrarreloj, se pasa de nivel sin bono.
+
+---
+
 ## Cómo funciona
 
 El juego se compone de cuatro archivos que cooperan:
@@ -158,7 +175,7 @@ Contiene toda la lógica del juego. A grandes rasgos:
 - **Game loop** (`loop`): basado en `requestAnimationFrame`, acumula el tiempo transcurrido y baja la pieza una fila cuando se supera `dropInterval`.
 - **Limpieza de líneas** (`clearLines`): recorre el tablero de abajo hacia arriba; cada fila completa se elimina y se inserta una vacía en la cima.
 - **Puntuación**: usa la tabla clásica `[0, 100, 300, 500, 800]` (más 400 por cada línea por encima de 4) multiplicada por el nivel actual; el hard drop suma 2 puntos por celda recorrida y el soft drop 1 punto por fila.
-- **Nivel y velocidad**: el nivel sube cada 10 líneas; la velocidad de caída se calcula como `max(100, 1000 − (level − 1) × 90)` milisegundos.
+- **Nivel y velocidad**: un nivel normal se supera con 10 líneas y uno de desafío al cumplir su objetivo (`setLevel`); la velocidad de caída se calcula como `max(100, 1000 − (level − 1) × 90)` milisegundos.
 - **Ghost piece** (`ghostY`): proyecta la posición final de la pieza actual hacia abajo y la dibuja con `globalAlpha = 0.2`.
 
 ### 4. `effects.js`

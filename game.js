@@ -19,6 +19,8 @@ const COLORS = [
   '#aed581', // 11: Y - lima
   '#00e676', // 12: 1×1 - verde intenso
   '#ff5252', // 13: 3×3 hueca - rojo intenso
+  '#757575', // 14: basura - gris
+  '#b0bec5', // 15: bloque fijo - acero
 ];
 
 const WILD = 8;
@@ -68,6 +70,30 @@ const MAX_COMBO_MULT = 8;
 const B2B_MULT = 1.5;
 const PERFECT_BONUS = 2000;
 
+const GARBAGE = 14;
+const FIXED = 15;
+const LINES_PER_LEVEL = 10;
+const CHALLENGE_BONUS = 1000;
+const REVEAL_START = 3000;
+const REVEAL_ON_CLEAR = 1000;
+
+// Desafíos de los niveles pares, en orden; desde el nivel 12 se repiten.
+// lines: líneas a limpiar. time: duración en ms. every: cada cuánto sube basura.
+const CHALLENGES = [
+  { id: 'sprint',    icon: '⏱️', name: 'CONTRARRELOJ',     goal: 'Limpia 40 líneas',          lines: 40, time: 120000 },
+  { id: 'garbage',   icon: '🧱', name: 'BASURA',           goal: 'Sobrevive 60 s',            time: 60000, every: 10000 },
+  { id: 'fixed',     icon: '🔒', name: 'BLOQUES FIJOS',    goal: 'Elimina los bloques fijos' },
+  { id: 'invisible', icon: '👻', name: 'INVISIBLES',       goal: 'Limpia 10 líneas',          lines: 10 },
+  { id: 'reverse',   icon: '↩️', name: 'ROTACIÓN INVERSA', goal: 'Limpia 10 líneas',          lines: 10 },
+];
+
+const FIXED_PATTERN = [
+  '#........#',
+  '..#....#..',
+  '....##....',
+  '##......##',
+];
+
 const canvas = document.getElementById('board');
 const ctx = canvas.getContext('2d');
 const nextCanvas = document.getElementById('next-canvas');
@@ -84,10 +110,14 @@ const effectInfoEl = document.getElementById('effect-info');
 const comboValueEl = document.getElementById('combo-value');
 const comboInfoEl = document.getElementById('combo-info');
 const soundStateEl = document.getElementById('sound-state');
+const objectiveNameEl = document.getElementById('objective-name');
+const objectiveProgressEl = document.getElementById('objective-progress');
+const objectiveEl = document.getElementById('objective');
 
 let board, current, queue, score, lines, level, paused, gameOver, lastTime, dropAccum, dropInterval, animId;
 let pendingPowers, freezeLeft;
 let combo, b2b, lastActionRotate;
+let levelLines, challenge;
 
 function createBoard() {
   return Array.from({ length: ROWS }, () => new Array(COLS).fill(0));
@@ -130,7 +160,9 @@ function rotateCW(shape) {
 }
 
 function tryRotate() {
-  const rotated = rotateCW(current.shape);
+  let rotated = rotateCW(current.shape);
+  // En el desafío de rotación inversa se gira en sentido antihorario (3 giros horarios).
+  if (challenge?.id === 'reverse') rotated = rotateCW(rotateCW(rotated));
   const kicks = [0, -1, 1, -2, 2];
   for (const kick of kicks) {
     if (!collide(rotated, current.x + kick, current.y)) {
@@ -212,7 +244,7 @@ const POWER_EFFECTS = {
   dye(row, col) {
     const count = {};
     for (const v of board.flat())
-      if (v && v !== WILD) count[v] = (count[v] || 0) + 1;
+      if (v && v !== WILD && v !== GARBAGE && v !== FIXED) count[v] = (count[v] || 0) + 1;
     const top = Number(Object.keys(count).sort((a, b) => count[b] - count[a])[0]);
     const cells = [];
     for (let r = 0; r < ROWS; r++)
@@ -227,10 +259,15 @@ const POWER_EFFECTS = {
     const streaks = [];
     for (let c = 0; c < COLS; c++) {
       const column = board.map(row => row[c]);
-      const filled = column.filter(v => v);
       const oldTop = column.findIndex(v => v);
-      const newTop = ROWS - filled.length;
-      for (let r = 0; r < ROWS; r++) board[r][c] = r < newTop ? 0 : filled[r - newTop];
+      // Los bloques fijos no se mueven: lo de arriba se apoya sobre ellos.
+      const result = column.map(v => (v === FIXED ? v : 0));
+      let slot = ROWS - 1;
+      for (let r = ROWS - 1; r >= 0; r--) {
+        if (column[r] === FIXED) slot = r - 1;
+        else if (column[r]) result[slot--] = column[r];
+      }
+      for (let r = 0; r < ROWS; r++) board[r][c] = result[r];
       if (column.some((v, r) => v !== board[r][c]))
         streaks.push({ x: (c + 0.5) * BLOCK, from: oldTop * BLOCK, to: ROWS * BLOCK });
     }
@@ -254,7 +291,7 @@ function applyPower(piece) {
 function merge() {
   for (let r = 0; r < current.shape.length; r++)
     for (let c = 0; c < current.shape[r].length; c++)
-      if (current.shape[r][c])
+      if (current.shape[r][c] && current.y + r >= 0)
         board[current.y + r][current.x + c] = current.shape[r][c];
 }
 
@@ -278,14 +315,113 @@ function clearLines() {
   if (cleared) {
     const before = lines;
     lines += cleared;
+    if (challenge) challenge.reveal = REVEAL_ON_CLEAR;
     pendingPowers += Math.floor(lines / POWER_EVERY) - Math.floor(before / POWER_EVERY);
     addEffect('rows', { ys, size: BLOCK }, 350);
     if (cleared >= 4) giveReward();
-    level = Math.floor(lines / 10) + 1;
-    dropInterval = Math.max(100, 1000 - (level - 1) * 90);
     updateHUD();
   }
   return cleared;
+}
+
+// Los niveles impares son normales y los pares tienen desafío.
+function setLevel(newLevel) {
+  level = newLevel;
+  levelLines = 0;
+  dropInterval = Math.max(100, 1000 - (level - 1) * 90);
+  challenge = null;
+  if (level % 2 === 0) startChallenge(CHALLENGES[(level / 2 - 1) % CHALLENGES.length]);
+  updateHUD();
+}
+
+function startChallenge(def) {
+  challenge = { ...def, done: 0, timeLeft: def.time, nextGarbage: def.every, reveal: REVEAL_START };
+  if (def.id === 'fixed') {
+    board = createBoard();
+    FIXED_PATTERN.forEach((row, i) => {
+      board[ROWS - FIXED_PATTERN.length + i] = [...row].map(ch => (ch === '#' ? FIXED : 0));
+    });
+  }
+  showBanner(def.icon, def.name, def.goal, '#ffd54f');
+  playSound('start');
+}
+
+function finishChallenge(success) {
+  if (success) {
+    const bonus = CHALLENGE_BONUS * level;
+    score += bonus;
+    showBanner('🏆', 'DESAFÍO SUPERADO', `+${bonus.toLocaleString()} puntos`, '#81c784');
+    rain(80);
+    playSound('win');
+  } else {
+    showBanner('⌛', 'TIEMPO AGOTADO', 'Pasas de nivel sin bono', '#e57373');
+    playSound('fail');
+  }
+  setLevel(level + 1);
+}
+
+function fixedLeft() {
+  return board.flat().filter(v => v === FIXED).length;
+}
+
+// Se llama tras cada asentamiento.
+function progressLevel(cleared) {
+  if (!challenge) {
+    levelLines += cleared;
+    if (levelLines >= LINES_PER_LEVEL) setLevel(level + 1);
+    return;
+  }
+  challenge.done += cleared;
+  const goalLines = challenge.lines && challenge.done >= challenge.lines;
+  if (goalLines || (challenge.id === 'fixed' && !fixedLeft())) finishChallenge(true);
+}
+
+// Relojes del desafío: avanzan con dt, así que la pausa los detiene.
+function updateChallenge(dt) {
+  if (!challenge) return;
+  challenge.reveal = Math.max(0, challenge.reveal - dt);
+  if (!challenge.time) return;
+  challenge.timeLeft = Math.max(0, challenge.timeLeft - dt);
+  if (challenge.id === 'garbage') {
+    challenge.nextGarbage -= dt;
+    // La subida que coincidiría con el final no se aplica.
+    if (challenge.nextGarbage <= 0 && challenge.timeLeft > 0) {
+      challenge.nextGarbage += challenge.every;
+      addGarbage();
+    }
+  }
+  if (!gameOver && challenge.timeLeft === 0) finishChallenge(challenge.id === 'garbage');
+}
+
+function addGarbage() {
+  if (board[0].some(v => v)) { endGame(); return; }
+  const gap = Math.floor(Math.random() * COLS);
+  board.shift();
+  board.push(Array.from({ length: COLS }, (_, c) => (c === gap ? 0 : GARBAGE)));
+  if (collide(current.shape, current.x, current.y)) current.y--;
+  shake(5, 250);
+  playSound('garbage');
+}
+
+function formatTime(ms) {
+  const total = Math.ceil(ms / 1000);
+  return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, '0')}`;
+}
+
+function updateObjective() {
+  let name = '';
+  let progress = '';
+  if (challenge) {
+    name = `${challenge.icon} ${challenge.name}`;
+    progress = challenge.goal;
+    if (challenge.lines) progress += `: ${Math.min(challenge.done, challenge.lines)}/${challenge.lines}`;
+    if (challenge.id === 'fixed') progress += `: quedan ${fixedLeft()}`;
+    if (challenge.time) progress += ` · ${formatTime(challenge.timeLeft)}`;
+    if (challenge.id === 'garbage') progress += ` · basura en ${Math.ceil(challenge.nextGarbage / 1000)} s`;
+  }
+  setText(objectiveNameEl, name);
+  setText(objectiveProgressEl, progress);
+  objectiveEl.classList.toggle('active', Boolean(challenge));
 }
 
 // T-spin: la última acción fue rotar la T y 3 de sus 4 esquinas están ocupadas.
@@ -375,12 +511,26 @@ function softDrop() {
   }
 }
 
+function fadeLockedPiece() {
+  const cells = [];
+  current.shape.forEach((row, r) => row.forEach((v, c) => {
+    if (v) cells.push({ x: (current.x + c) * BLOCK, y: (current.y + r) * BLOCK, color: COLORS[v] });
+  }));
+  addEffect('fade', { cells, size: BLOCK }, 700);
+}
+
 function lockPiece() {
   const tspin = isTSpin();
   const atLevel = level;
+  // Con basura, una pieza puede asentarse asomando por arriba del tablero.
+  const overflow = current.shape.some((row, r) => current.y + r < 0 && row.some(v => v));
   merge();
+  if (overflow) { endGame(); return; }
+  if (challenge?.id === 'invisible') fadeLockedPiece();
   if (current.power) applyPower(current);
-  scoreLock(clearLines(), tspin, atLevel);
+  const cleared = clearLines();
+  scoreLock(cleared, tspin, atLevel);
+  progressLevel(cleared);
   spawn();
   updateHUD();
 }
@@ -416,6 +566,10 @@ function drawBlock(context, x, y, colorIndex, size, alpha) {
   // highlight
   context.fillStyle = 'rgba(255,255,255,0.12)';
   context.fillRect(x * size + 1, y * size + 1, size - 2, 4);
+  if (colorIndex === FIXED) {
+    context.fillStyle = 'rgba(0,0,0,0.45)';
+    context.fillRect(x * size + size * 0.32, y * size + size * 0.32, size * 0.36, size * 0.36);
+  }
   context.globalAlpha = 1;
 }
 
@@ -440,8 +594,9 @@ function draw() {
   ctx.clearRect(0, 0, canvas.width, canvas.height);
   drawGrid();
 
-  // board
-  for (let r = 0; r < ROWS; r++)
+  // board (oculto en el desafío de invisibles, salvo mientras dura la revelación)
+  const hidden = challenge?.id === 'invisible' && challenge.reveal === 0 && !gameOver;
+  for (let r = 0; r < ROWS && !hidden; r++)
     for (let c = 0; c < COLS; c++)
       drawBlock(ctx, c, r, board[r][c], BLOCK);
 
@@ -463,6 +618,7 @@ function draw() {
 
   if (queue[0].power) drawNext(); // el brillo del power-up está animado
   updateEffectPanel();
+  updateObjective();
 }
 
 // Brillo pulsante sobre toda la pieza e icono en su celda ancla.
@@ -562,6 +718,8 @@ function loop(ts) {
   const dt = Math.min(MAX_DT, Math.max(0, ts - lastTime));
   lastTime = ts;
   updateEffects(dt);
+  updateChallenge(dt);
+  if (gameOver) { draw(); return; }
   if (freezeLeft > 0) {
     freezeLeft = Math.max(0, freezeLeft - dt);
     dropAccum = 0;
@@ -586,6 +744,8 @@ function init() {
   score = 0;
   lines = 0;
   level = 1;
+  levelLines = 0;
+  challenge = null;
   paused = false;
   gameOver = false;
   dropInterval = 1000;

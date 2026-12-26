@@ -21,6 +21,10 @@ const SOUNDS = {
   dye:     { wave: 'sine',     notes: [660, 830, 990, 1320],       step: 0.08 },
   gravity: { wave: 'triangle', notes: [600, 450, 300, 200],        step: 0.06 },
   freeze:  { wave: 'sine',     notes: [1568, 2093, 1568],          step: 0.11 },
+  start:   { wave: 'square',   notes: [392, 392, 587],             step: 0.11 },
+  win:     { wave: 'triangle', notes: [523, 659, 784, 1047, 1319], step: 0.1 },
+  fail:    { wave: 'sawtooth', notes: [330, 262, 196],             step: 0.16 },
+  garbage: { wave: 'sawtooth', notes: [90, 120],                   step: 0.08 },
 };
 
 let fxAudio = null;
@@ -125,7 +129,7 @@ function shake(intensity, duration) {
   fxShake = { intensity, dur: duration, t: 0 };
 }
 
-// type: 'ring' | 'cross' | 'wave' | 'streaks' | 'rows'
+// type: 'ring' | 'cross' | 'wave' | 'streaks' | 'rows' | 'fade'
 function addEffect(type, data, duration) {
   fxItems.push({ type, ...data, t: 0, dur: duration });
 }
@@ -176,6 +180,13 @@ function drawBolt(context, x1, y1, x2, y2) {
 }
 
 const FX_DRAWERS = {
+  fade(context, item, k) {
+    context.globalAlpha = 1 - k;
+    for (const cell of item.cells) {
+      context.fillStyle = cell.color;
+      context.fillRect(cell.x + 1, cell.y + 1, item.size - 2, item.size - 2);
+    }
+  },
   rows(context, item, k) {
     const width = context.canvas.width * (1 - k);
     context.globalAlpha = 1 - k;

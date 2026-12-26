@@ -41,7 +41,13 @@
         </div>
       </aside>
 
-      <canvas id="board" width="300" height="600"></canvas>
+      <div class="board-column">
+        <canvas id="board" width="300" height="600"></canvas>
+        <div id="objective" class="objective" aria-live="polite">
+          <span class="objective-name" id="objective-name"></span>
+          <span class="objective-progress" id="objective-progress"></span>
+        </div>
+      </div>
 
       <aside class="panel">
         <div class="panel-section">
