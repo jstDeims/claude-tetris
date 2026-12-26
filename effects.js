@@ -25,6 +25,8 @@ const SOUNDS = {
   win:     { wave: 'triangle', notes: [523, 659, 784, 1047, 1319], step: 0.1 },
   fail:    { wave: 'sawtooth', notes: [330, 262, 196],             step: 0.16 },
   garbage: { wave: 'sawtooth', notes: [90, 120],                   step: 0.08 },
+  ready:   { wave: 'sine',     notes: [880, 1175, 1760],           step: 0.08 },
+  ability: { wave: 'triangle', notes: [392, 587, 988],             step: 0.08 },
 };
 
 let fxAudio = null;
@@ -303,6 +305,24 @@ function drawFrost(context, msLeft) {
   context.font = '800 30px system-ui, sans-serif';
   context.fillStyle = '#81d4fa';
   context.fillText(`❄️ ${Math.ceil(msLeft / 1000)}`, width / 2, 40);
+  context.restore();
+}
+
+// Tinte verde y cuenta atrás mientras el tiempo está ralentizado.
+function drawSlow(context, msLeft) {
+  const { width, height } = context.canvas;
+  context.save();
+  context.fillStyle = 'rgba(129, 199, 132, 0.10)';
+  context.fillRect(0, 0, width, height);
+  context.strokeStyle = 'rgba(129, 199, 132, 0.8)';
+  context.lineWidth = 4;
+  context.setLineDash([14, 10]);
+  context.strokeRect(10, 10, width - 20, height - 20);
+  context.textAlign = 'right';
+  context.textBaseline = 'middle';
+  context.font = '800 20px system-ui, sans-serif';
+  context.fillStyle = '#81c784';
+  context.fillText(`🐢 ${Math.ceil(msLeft / 1000)}`, width - 18, 30);
   context.restore();
 }
 

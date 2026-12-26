@@ -23,6 +23,12 @@
         </div>
 
         <div class="panel-section">
+          <span class="label">ENERGÍA</span>
+          <div class="energy"><div class="energy-fill" id="energy-bar"></div></div>
+          <span class="effect-info" id="energy-info">0 %</span>
+        </div>
+
+        <div class="panel-section">
           <span class="label">EFECTO</span>
           <span class="effect-name" id="effect-name">—</span>
           <span class="effect-info" id="effect-info"></span>
@@ -35,6 +41,7 @@
             <li><kbd>↑</kbd> rotar</li>
             <li><kbd>↓</kbd> bajar</li>
             <li><kbd>Space</kbd> caída</li>
+            <li><kbd>E</kbd> habilidad</li>
             <li><kbd>P</kbd> pausa</li>
             <li><kbd>M</kbd> <span id="sound-state">sonido: sí</span></li>
           </ul>
@@ -67,7 +74,21 @@
           <span class="label">NEXT</span>
           <canvas id="next-canvas" width="120" height="120"></canvas>
         </div>
+
+        <div class="panel-section hidden" id="vision-section">
+          <span class="label" id="vision-title">SIGUIENTES</span>
+          <canvas id="vision-canvas" class="preview" width="120" height="120"></canvas>
+        </div>
       </aside>
+    </div>
+
+    <div id="ability-menu" class="overlay hidden" role="dialog" aria-modal="true" aria-labelledby="ability-title">
+      <div class="ability-box">
+        <p id="ability-title">HABILIDADES</p>
+        <div id="ability-list" class="ability-list"></div>
+        <p id="ability-hint"></p>
+        <button id="ability-close" type="button">Cerrar</button>
+      </div>
     </div>
 
     <div id="overlay" class="overlay hidden">

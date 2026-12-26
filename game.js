@@ -87,6 +87,20 @@ const CHALLENGES = [
   { id: 'reverse',   icon: '↩️', name: 'ROTACIÓN INVERSA', goal: 'Limpia 10 líneas',          lines: 10 },
 ];
 
+const MAX_ENERGY = 100;
+const ENERGY_PER_LINE = 10;
+const TETRIS_ENERGY = 10;
+const VISION_PIECES = 10;
+const SLOW_TIME = 10000;
+const SLOW_RATE = 0.4;
+
+const ABILITIES = [
+  { id: 'vision', icon: '🔮', name: 'Visión',      desc: 'Ver las 5 siguientes piezas durante 10 piezas' },
+  { id: 'swap',   icon: '🔄', name: 'Intercambio', desc: 'Cambiar la pieza actual por otra' },
+  { id: 'slow',   icon: '🐢', name: 'Ralentizar',  desc: 'Tiempo al 40 % durante 10 s' },
+  { id: 'undo',   icon: '↩️', name: 'Deshacer',    desc: 'Revertir la última colocación' },
+];
+
 const FIXED_PATTERN = [
   '#........#',
   '..#....#..',
@@ -113,11 +127,24 @@ const soundStateEl = document.getElementById('sound-state');
 const objectiveNameEl = document.getElementById('objective-name');
 const objectiveProgressEl = document.getElementById('objective-progress');
 const objectiveEl = document.getElementById('objective');
+const energyBarEl = document.getElementById('energy-bar');
+const energyInfoEl = document.getElementById('energy-info');
+const visionSection = document.getElementById('vision-section');
+const visionTitleEl = document.getElementById('vision-title');
+const visionCanvas = document.getElementById('vision-canvas');
+const visionCtx = visionCanvas.getContext('2d');
+const abilityMenuEl = document.getElementById('ability-menu');
+const abilityTitleEl = document.getElementById('ability-title');
+const abilityListEl = document.getElementById('ability-list');
+const abilityHintEl = document.getElementById('ability-hint');
+const abilityCloseBtn = document.getElementById('ability-close');
 
 let board, current, queue, score, lines, level, paused, gameOver, lastTime, dropAccum, dropInterval, animId;
 let pendingPowers, freezeLeft;
 let combo, b2b, lastActionRotate;
 let levelLines, challenge;
+let energy, visionLeft, slowLeft, history, menu;
+let blockedRepeat = null; // tecla que cerró el menú: se ignora mientras siga pulsada
 
 function createBoard() {
   return Array.from({ length: ROWS }, () => new Array(COLS).fill(0));
@@ -328,6 +355,7 @@ function clearLines() {
 function setLevel(newLevel) {
   level = newLevel;
   levelLines = 0;
+  history = null; // Deshacer no puede cruzar niveles
   dropInterval = Math.max(100, 1000 - (level - 1) * 90);
   challenge = null;
   if (level % 2 === 0) startChallenge(CHALLENGES[(level / 2 - 1) % CHALLENGES.length]);
@@ -396,6 +424,7 @@ function updateChallenge(dt) {
 function addGarbage() {
   if (board[0].some(v => v)) { endGame(); return; }
   const gap = Math.floor(Math.random() * COLS);
+  history = null; // Deshacer no puede revertir una subida de basura
   board.shift();
   board.push(Array.from({ length: COLS }, (_, c) => (c === gap ? 0 : GARBAGE)));
   if (collide(current.shape, current.x, current.y)) current.y--;
@@ -511,6 +540,198 @@ function softDrop() {
   }
 }
 
+// ---- Energía y habilidades ----
+function gainEnergy(cleared) {
+  if (!cleared) return;
+  const wasFull = energy === MAX_ENERGY;
+  const extra = cleared >= 4 ? TETRIS_ENERGY : 0;
+  energy = Math.min(MAX_ENERGY, energy + cleared * ENERGY_PER_LINE + extra);
+  if (!wasFull && energy === MAX_ENERGY) {
+    showBanner('🔋', 'ENERGÍA LLENA', 'Pulsa E para usar una habilidad', '#ffd54f');
+    playSound('ready');
+  }
+}
+
+const clonePiece = piece => ({ ...piece, shape: piece.shape.map(row => [...row]) });
+
+// Copia del estado previo a colocar, para la habilidad Deshacer.
+function takeSnapshot() {
+  return {
+    board: board.map(row => [...row]),
+    piece: clonePiece(current),
+    queue: queue.map(clonePiece),
+    score, lines, levelLines, combo, b2b, pendingPowers, freezeLeft, visionLeft,
+    done: challenge?.done,
+  };
+}
+
+// La pieza vuelve arriba con su orientación inicial y su power-up.
+function freshPiece(type, power) {
+  const piece = makePiece(type);
+  if (power) piece.power = power;
+  return piece;
+}
+
+function undo() {
+  const saved = history;
+  history = null;
+  ({ board, queue, score, lines, levelLines, combo, b2b, pendingPowers, freezeLeft, visionLeft } = saved);
+  if (challenge) challenge.done = saved.done;
+  current = freshPiece(saved.piece.type, saved.piece.power);
+  lastActionRotate = false;
+  dropAccum = 0;
+  updateHUD();
+  drawNext();
+}
+
+function swapFits(type) {
+  const piece = makePiece(type);
+  return !collide(piece.shape, piece.x, piece.y);
+}
+
+function abilityBlocker(id) {
+  if (id === 'vision' && visionLeft > 0) return 'Ya está activa';
+  if (id === 'slow' && slowLeft > 0) return 'Ya está activa';
+  if (id === 'swap' && !TETROMINOES.some(swapFits)) return 'No hay espacio';
+  if (id === 'undo' && !history) return 'Nada que deshacer';
+  return '';
+}
+
+const ABILITY_EFFECTS = {
+  vision() { visionLeft = VISION_PIECES; drawNext(); },
+  slow() { slowLeft = SLOW_TIME; },
+  undo,
+};
+
+// Gasta toda la energía, cierra el menú y aplica la habilidad.
+function useAbility(ability, apply) {
+  energy = 0;
+  closeAbilityMenu();
+  apply();
+  showBanner(ability.icon, ability.name.toUpperCase(), ability.desc, '#7aa2f7');
+  flash('#7aa2f7', 300);
+  playSound('ability');
+}
+
+function menuOptions() {
+  if (menu.screen === 'swap') {
+    const swap = ABILITIES.find(a => a.id === 'swap');
+    return TETROMINOES.map(type => ({
+      type,
+      blocked: swapFits(type) ? '' : 'No cabe',
+      run: () => useAbility(swap, () => {
+        current = freshPiece(type, current.power);
+        lastActionRotate = false;
+        dropAccum = 0;
+      }),
+    }));
+  }
+  return ABILITIES.map(ability => ({
+    ...ability,
+    blocked: abilityBlocker(ability.id),
+    run: () => {
+      if (ability.id !== 'swap') return useAbility(ability, ABILITY_EFFECTS[ability.id]);
+      menu = { screen: 'swap', index: 0 };
+      renderMenu();
+    },
+  }));
+}
+
+function renderMenu() {
+  const swapping = menu.screen === 'swap';
+  abilityTitleEl.textContent = swapping ? 'ELIGE UNA PIEZA' : 'HABILIDADES';
+  abilityHintEl.textContent = swapping
+    ? 'Flechas o 1–7 · Enter confirma · Esc vuelve'
+    : 'Flechas o 1–4 · Enter confirma · Esc cierra';
+  abilityCloseBtn.textContent = swapping ? 'Volver' : 'Cerrar';
+  abilityListEl.classList.toggle('pieces', swapping);
+  abilityListEl.replaceChildren(...menuOptions().map((option, i) => {
+    const card = document.createElement('button');
+    card.type = 'button';
+    card.className = 'ability-card';
+    card.tabIndex = -1;
+    card.setAttribute('aria-disabled', Boolean(option.blocked));
+    if (swapping) {
+      const preview = document.createElement('canvas');
+      preview.width = preview.height = 48;
+      drawPreview(preview.getContext('2d'), makePiece(option.type), 0, 0, 12);
+      card.append(preview);
+      card.title = option.blocked;
+    } else {
+      for (const [className, text] of [
+        ['ability-icon', option.icon],
+        ['ability-name', `${i + 1}. ${option.name}`],
+        ['ability-desc', option.blocked || option.desc],
+      ]) {
+        const span = document.createElement('span');
+        span.className = className;
+        span.textContent = text;
+        card.append(span);
+      }
+    }
+    card.addEventListener('mouseenter', () => selectOption(i));
+    card.addEventListener('click', () => confirmOption(i));
+    return card;
+  }));
+  selectOption(menu.index);
+}
+
+function selectOption(index) {
+  menu.index = index;
+  [...abilityListEl.children].forEach((card, i) => card.classList.toggle('selected', i === index));
+}
+
+function confirmOption(index) {
+  const option = menuOptions()[index];
+  if (option && !option.blocked) option.run();
+}
+
+// Con el menú abierto el bucle se detiene: ni caída, ni efectos, ni relojes.
+function openAbilityMenu() {
+  if (energy < MAX_ENERGY) return;
+  cancelAnimationFrame(animId);
+  menu = { screen: 'main', index: 0 };
+  abilityMenuEl.classList.remove('hidden');
+  renderMenu();
+}
+
+function closeAbilityMenu() {
+  menu = null;
+  abilityMenuEl.classList.add('hidden');
+  lastTime = performance.now();
+  animId = requestAnimationFrame(loop);
+}
+
+// Esc: de la lista de piezas vuelve a las habilidades; desde estas, cierra.
+function backMenu() {
+  if (menu.screen === 'swap') {
+    menu = { screen: 'main', index: ABILITIES.findIndex(a => a.id === 'swap') };
+    renderMenu();
+  } else {
+    closeAbilityMenu();
+  }
+}
+
+function handleMenuKey(e) {
+  e.preventDefault();
+  if (e.repeat && !e.code.startsWith('Arrow')) return;
+  const count = abilityListEl.children.length;
+  const row = menu.screen === 'swap' ? 4 : 1;
+  const moves = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -row, ArrowDown: row };
+  if (e.code in moves) {
+    selectOption((menu.index + moves[e.code] + count) % count);
+  } else if (e.code === 'Enter' || e.code === 'NumpadEnter' || e.code === 'Space') {
+    blockedRepeat = e.code;
+    confirmOption(menu.index);
+  } else if (e.code === 'Escape') {
+    blockedRepeat = e.code;
+    backMenu();
+  } else {
+    const digit = /^(?:Digit|Numpad)([1-9])$/.exec(e.code);
+    if (digit && digit[1] <= count) confirmOption(digit[1] - 1);
+  }
+}
+
 function fadeLockedPiece() {
   const cells = [];
   current.shape.forEach((row, r) => row.forEach((v, c) => {
@@ -522,6 +743,7 @@ function fadeLockedPiece() {
 function lockPiece() {
   const tspin = isTSpin();
   const atLevel = level;
+  history = takeSnapshot();
   // Con basura, una pieza puede asentarse asomando por arriba del tablero.
   const overflow = current.shape.some((row, r) => current.y + r < 0 && row.some(v => v));
   merge();
@@ -530,7 +752,9 @@ function lockPiece() {
   if (current.power) applyPower(current);
   const cleared = clearLines();
   scoreLock(cleared, tspin, atLevel);
-  progressLevel(cleared);
+  gainEnergy(cleared);
+  progressLevel(cleared); // si cambia el nivel, descarta la copia de Deshacer
+  if (visionLeft > 0) visionLeft--;
   spawn();
   updateHUD();
 }
@@ -614,6 +838,7 @@ function draw() {
   drawPowerMark(ctx, current, current.x, current.y, BLOCK);
 
   if (freezeLeft > 0) drawFrost(ctx, freezeLeft);
+  if (slowLeft > 0) drawSlow(ctx, slowLeft);
   drawEffects(ctx);
 
   if (queue[0].power) drawNext(); // el brillo del power-up está animado
@@ -654,6 +879,9 @@ function updateEffectPanel() {
   if (freezeLeft > 0) {
     name = `${POWERS.freeze.icon} ${POWERS.freeze.name}`;
     info = `${(freezeLeft / 1000).toFixed(1)} s restantes`;
+  } else if (slowLeft > 0) {
+    name = '🐢 RALENTIZAR';
+    info = `${(slowLeft / 1000).toFixed(1)} s restantes`;
   } else if (current.power) {
     name = `${POWERS[current.power].icon} ${POWERS[current.power].name}`;
     info = 'En juego: colócala';
@@ -665,6 +893,10 @@ function updateEffectPanel() {
   setText(effectInfoEl, info);
   setText(comboValueEl, combo >= 2 ? `x${Math.min(combo, MAX_COMBO_MULT)}` : '—');
   setText(comboInfoEl, b2b ? 'B2B preparado' : '');
+  const full = energy === MAX_ENERGY;
+  energyBarEl.style.width = `${energy}%`;
+  energyBarEl.classList.toggle('full', full);
+  setText(energyInfoEl, full ? 'Lista: pulsa E' : `${energy} %`);
 }
 
 function setText(el, text) {
@@ -675,19 +907,32 @@ function updateSoundState() {
   soundStateEl.textContent = isMuted() ? 'sonido: no' : 'sonido: sí';
 }
 
-function drawNext() {
-  const NB = 30;
-  nextCtx.clearRect(0, 0, nextCanvas.width, nextCanvas.height);
-  const shape = queue[0].shape;
+// Dibuja una pieza centrada en una caja de 4×4 celdas que empieza en (boxX, boxY).
+function drawPreview(context, piece, boxX, boxY, size) {
+  const { shape } = piece;
   // Centra según las celdas ocupadas, no según el tamaño de la matriz.
   const rows = shape.map((row, r) => (row.some(v => v) ? r : -1)).filter(r => r >= 0);
   const cols = shape[0].map((_, c) => (shape.some(row => row[c]) ? c : -1)).filter(c => c >= 0);
-  const offX = (4 - cols.length) / 2 - cols[0];
-  const offY = (4 - rows.length) / 2 - rows[0];
+  const offX = boxX + (4 - cols.length) / 2 - cols[0];
+  const offY = boxY + (4 - rows.length) / 2 - rows[0];
   for (let r = 0; r < shape.length; r++)
     for (let c = 0; c < shape[r].length; c++)
-      drawBlock(nextCtx, offX + c, offY + r, shape[r][c], NB);
-  drawPowerMark(nextCtx, queue[0], offX, offY, NB);
+      drawBlock(context, offX + c, offY + r, shape[r][c], size);
+  drawPowerMark(context, piece, offX, offY, size);
+}
+
+function drawNext() {
+  nextCtx.clearRect(0, 0, nextCanvas.width, nextCanvas.height);
+  drawPreview(nextCtx, queue[0], 0, 0, 30);
+
+  // Habilidad Visión: las 4 piezas que van detrás de NEXT, en rejilla 2×2.
+  visionSection.classList.toggle('hidden', visionLeft === 0);
+  if (!visionLeft) return;
+  visionTitleEl.textContent = `SIGUIENTES (${visionLeft})`;
+  visionCtx.clearRect(0, 0, visionCanvas.width, visionCanvas.height);
+  queue.slice(1, 5).forEach((piece, i) => {
+    drawPreview(visionCtx, piece, (i % 2) * 4, Math.floor(i / 2) * 4, 15);
+  });
 }
 
 function endGame() {
@@ -718,13 +963,15 @@ function loop(ts) {
   const dt = Math.min(MAX_DT, Math.max(0, ts - lastTime));
   lastTime = ts;
   updateEffects(dt);
-  updateChallenge(dt);
+  const rate = slowLeft > 0 ? SLOW_RATE : 1;
+  slowLeft = Math.max(0, slowLeft - dt);
+  updateChallenge(dt * rate);
   if (gameOver) { draw(); return; }
   if (freezeLeft > 0) {
     freezeLeft = Math.max(0, freezeLeft - dt);
     dropAccum = 0;
   } else {
-    dropAccum += dt;
+    dropAccum += dt * rate;
   }
   if (dropAccum >= dropInterval) {
     dropAccum = 0;
@@ -755,6 +1002,12 @@ function init() {
   freezeLeft = 0;
   combo = 0;
   b2b = false;
+  energy = 0;
+  visionLeft = 0;
+  slowLeft = 0;
+  history = null;
+  menu = null;
+  abilityMenuEl.classList.add('hidden');
   clearEffects();
   queue = Array.from({ length: QUEUE_SIZE }, randomPiece);
   spawn();
@@ -764,11 +1017,18 @@ function init() {
   animId = requestAnimationFrame(loop);
 }
 
+document.addEventListener('keyup', e => {
+  if (e.code === blockedRepeat) blockedRepeat = null;
+});
+
 document.addEventListener('keydown', e => {
+  if (e.repeat && e.code === blockedRepeat) { e.preventDefault(); return; }
+  if (menu) { handleMenuKey(e); return; }
   if (e.code === 'KeyP') { togglePause(); return; }
   if (e.code === 'KeyM') { toggleMute(); updateSoundState(); return; }
   if (e.code.startsWith('Arrow')) e.preventDefault(); // evita que la página se desplace
   if (paused || gameOver) return;
+  if (e.code === 'KeyE') { openAbilityMenu(); return; }
   switch (e.code) {
     case 'ArrowLeft':
       if (!collide(current.shape, current.x - 1, current.y)) {
@@ -798,6 +1058,7 @@ document.addEventListener('keydown', e => {
 });
 
 restartBtn.addEventListener('click', init);
+abilityCloseBtn.addEventListener('click', backMenu);
 
 // ---- Tema claro/oscuro ----
 const themeBtn = document.getElementById('theme-toggle');
